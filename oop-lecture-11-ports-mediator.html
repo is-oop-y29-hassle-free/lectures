@@ -1,0 +1,1432 @@
+<!doctype html>
+<html lang="ru" data-od-deck-protocol="1"><head><script type="application/json" data-od-external-dependencies>["https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;800;900&display=swap"]</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Лекция 11. Контракт сценариев: порты, посредник, сессии</title>
+  <style>
+    /* ===========================================================
+       Deck framework — DO NOT EDIT the rules in this \3c style> block.
+       Edit only inside the second \3c style> block below (per-deck
+       styles) and inside <section class="slide"> bodies.
+
+       Contract this framework provides:
+         - 1920×1080 fixed canvas, scaled to fit the viewport
+         - Only .slide.active is visible at a time
+         - Programmatic prev/next + counter elements kept outside the scaled
+           stage but hidden by default so the host can render the UI chrome
+         - OD Deck Protocol v1 absolute navigation + slide-state events
+         - Keyboard (← → space PgUp PgDn Home End R), half-slide click, and stored
+           position survive iframe focus quirks
+         - "Save as PDF" produces a multi-page vertical PDF, one slide
+           per page, by toggling every slide visible under @media print
+       =========================================================== */
+    :root {
+      /* SLOT: theme tokens — the only top-level CSS the agent edits.
+         Add or override --bg / --fg / --accent / etc. here. */
+      --bg: #ffffff;
+      --fg: #141518;
+      --muted: #5c6169;
+      --accent: #16339c;
+      --accent-soft: #dde5f9;
+      --accent-soft2: #edf1fc;
+      --warn: #a1122b;
+      --warn-soft: #fbe1e5;
+      --type: #0a6a4a;
+      --code-bg: #f3f4f6;
+      --line: #6b717b;
+      --surface: #ffffff;
+      --shell: #e4e6ea;
+      --font-body: "Golos Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--shell);
+      color: var(--fg);
+      font: 18px/1.5 -apple-system, system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    .deck-shell {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+    }
+    .deck-stage {
+      width: 1920px;
+      height: 1080px;
+      background: var(--bg);
+      position: relative;
+      transform-origin: top left;
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+    }
+    .slide {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    /* Visibility toggle hardened with :not(.active) + !important so cascade
+       order can't break it. The previous `.slide { display:none }` rule
+       lost the cascade whenever a per-slide variant class (e.g.
+       `.s-cold { display:grid }`) was declared after it on the same
+       element — every slide silently became visible at once. The
+       `!important` is a belt-and-suspenders against agent code that adds
+       `!important` on variant classes too. */
+    .slide:not(.active) { display: none !important; }
+    /* The active default uses :where() so it has zero specificity. Per-slide
+       variant classes like `.s-cold { display:grid }` or `.s-magazine { display:block }`
+       can override the default flex layout just by declaring `display` — no need
+       for the variant to be more specific. The hide rule above still wins for
+       inactive slides. */
+    :where(.slide.active) { display: flex; flex-direction: column; }
+
+    /* Programmatic chrome — counter + prev/next live outside the scaled
+       stage so the host bridge can read/update them, but they stay hidden
+       in preview, presentation, fullscreen, and new-tab modes. */
+    .deck-counter {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      align-items: center;
+      gap: 4px;
+      background: rgba(10, 14, 26, 0.92);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 6px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.18em;
+      z-index: 1000;
+    }
+    .deck-counter button {
+      width: 36px; height: 36px;
+      background: transparent;
+      color: #fff;
+      border: 0;
+      border-radius: 50%;
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: background 0.15s;
+    }
+    .deck-counter button:hover { background: rgba(255, 255, 255, 0.12); }
+    .deck-counter button[disabled] { opacity: 0.3; cursor: default; }
+    .deck-counter .deck-count {
+      padding: 0 14px;
+      letter-spacing: 0.22em;
+    }
+    .deck-counter .deck-count .total { color: rgba(255, 255, 255, 0.5); }
+    .deck-hint {
+      position: fixed;
+      bottom: 26px;
+      right: 28px;
+      color: rgba(255, 255, 255, 0.4);
+      font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      z-index: 999;
+      pointer-events: none;
+      display: none;
+    }
+
+    /* Print / PDF stitching — every slide stacks top-to-bottom, one per
+       page. The viewer's "Share → PDF" relies on this; do not remove. */
+    @media print {
+      @page { size: 1920px 1080px; margin: 0; }
+      html, body {
+        width: 1920px !important;
+        height: auto !important;
+        overflow: visible !important;
+        background: #fff !important;
+      }
+      .deck-shell {
+        position: static !important;
+        display: block !important;
+        inset: auto !important;
+      }
+      .deck-stage {
+        width: 1920px !important;
+        height: auto !important;
+        transform: none !important;
+        box-shadow: none !important;
+        position: static !important;
+      }
+      .slide {
+        display: flex !important;
+        position: relative !important;
+        inset: auto !important;
+        width: 1920px !important;
+        height: 1080px !important;
+        page-break-after: always;
+        break-after: page;
+      }
+      .slide:last-child { page-break-after: auto; break-after: auto; }
+      .deck-counter, .deck-hint { display: none !important; }
+    }
+  </style>
+  <style>
+    /* SLOT: per-deck styles */
+    @import url("https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;800;900&display=swap");
+
+    /* ---------- base slide ---------- */
+    .s { padding: 48px 80px 96px; background: var(--bg); color: var(--fg); font: 400 40px/1.4 var(--font-body); }
+    .s.anti { box-shadow: inset 0 0 0 6px var(--warn); }
+    .s .hd { flex: none; max-width: 1680px; margin-bottom: 36px; }
+    .s .hd .t { max-width: 1320px; }
+    .s.nomk .hd .t { max-width: none; }
+    .cmd { display: flex; align-items: center; gap: 32px; background: var(--code-bg); border-radius: 28px; padding: 20px 28px; font: 400 32px/1.3 var(--font-mono); white-space: nowrap; }
+    .cmd b { font: 800 28px/1 var(--font-body); color: var(--muted); }
+    .arrs { flex: none; display: grid; gap: 14px; justify-items: center; }
+    .flow .arr { width: 26px; margin: 0; }
+    .flow .arr.dep { height: 2px; }
+    .flow .arr.dep::after { width: 12px; height: 12px; top: -6px; border-width: 2px; }
+    .legend { margin-top: 16px; text-align: right; font-size: 32px; line-height: 1.3; color: var(--muted); }
+    .s .hd .t { font-weight: 900; font-size: 52px; line-height: 1.15; letter-spacing: -0.01em; }
+    .s .hd .k { margin-top: 20px; font-weight: 500; line-height: 1.3; }
+    .s.tight .hd { margin-bottom: 28px; }
+
+    code { font-family: var(--font-mono); font-size: 0.9em; font-weight: 400; }
+
+    .s .ft { position: absolute; left: 80px; right: 80px; bottom: 34px; display: flex; justify-content: space-between; align-items: center; font-size: 32px; line-height: 1; color: var(--muted); }
+    .s .ft .num { color: var(--fg); font-weight: 800; }
+
+    .mini { display: flex; align-items: center; font-size: 26px; line-height: 1; color: var(--muted); white-space: nowrap; }
+    .mini span + span::before { content: "·"; margin: 0 14px; }
+    .mini .on { color: var(--accent); font-weight: 800; }
+
+    .corner { position: absolute; top: 56px; right: 80px; display: flex; align-items: center; gap: 20px; }
+    .mk { width: 44px; height: 44px; flex: none; fill: none; stroke: var(--fg); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+    .lr { border: 4px solid var(--accent); border-radius: 12px; padding: 8px 14px 6px; font-weight: 800; font-size: 28px; line-height: 1; color: var(--accent); }
+    .back { display: flex; align-items: center; gap: 10px; font-style: italic; font-weight: 500; font-size: 26px; line-height: 1; }
+    .back svg { width: 36px; height: 36px; }
+
+    /* ---------- bullets (templates A, C, D) ---------- */
+    .pts { list-style: none; display: grid; gap: 24px; max-width: 1660px; }
+    .pts li { position: relative; padding-left: 48px; }
+    .pts li::before { content: ""; position: absolute; left: 0; top: 21px; width: 16px; height: 16px; border-radius: 4px; background: var(--accent); }
+    .pts.warn li::before { background: var(--warn); }
+    .pts.two { max-width: 1660px; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 56px; }
+    .small { margin-top: auto; font-size: 32px; line-height: 1.4; max-width: 1660px; padding-left: 48px; position: relative; }
+    .small::before { content: ""; position: absolute; left: 0; top: 15px; width: 12px; height: 12px; border-radius: 3px; background: var(--fg); }
+    .cols { display: grid; grid-template-columns: minmax(0, 1fr) var(--rw, 420px); gap: 64px; align-items: center; flex: 1; min-height: 0; }
+    .badge { width: var(--rw, 420px); aspect-ratio: 1; border-radius: 48px; display: grid; place-items: center; justify-self: end; background: var(--accent); }
+    .badge svg { width: 55%; height: 55%; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+
+    /* ---------- A — definition plate ---------- */
+    .def { position: relative; border: 4px solid var(--accent); border-radius: 28px; padding: 26px 40px 26px 48px; margin-bottom: 12px; font-size: 44px; line-height: 1.35; font-weight: 500; }
+    .def::before { content: ""; position: absolute; left: 0; top: 28px; bottom: 28px; width: 12px; background: var(--accent); border-radius: 0 6px 6px 0; }
+    .src { font-size: 32px; line-height: 1.3; color: var(--muted); margin: 0 0 28px 48px; }
+
+    /* ---------- B — code ---------- */
+    .code { font: 400 var(--csize, 32px)/1.4 var(--font-mono); background: var(--code-bg); border-radius: 28px; padding: 24px 28px; white-space: pre; color: var(--fg); tab-size: 4; }
+    .code .ln { display: block; padding: 0 12px; margin: 0 -12px; border-radius: 12px; }
+    .code .ln.a { background: var(--accent-soft); box-shadow: inset 6px 0 0 var(--accent); }
+    .code .ln.a2 { background: var(--accent-soft2); box-shadow: inset 6px 0 0 var(--accent); }
+    .code .ln.w { background: var(--warn-soft); box-shadow: inset 6px 0 0 var(--warn); }
+    .code .kw { color: var(--accent); }
+    .code .ty { color: var(--type); }
+    .code .str { color: var(--warn); }
+    .code .c { color: var(--muted); }
+    .code .c .kw, .code .c .ty, .code .c .str { color: inherit; }
+    .bside { display: grid; grid-template-columns: minmax(0, var(--cw, 1060px)) minmax(0, 1fr); gap: 48px; align-items: start; }
+    .bwide .code { margin-bottom: 32px; }
+    .notes { list-style: none; display: grid; gap: 24px; font-size: 40px; line-height: 1.4; }
+    .notes li { position: relative; padding-left: 56px; }
+    .notes li::before { content: attr(data-n); position: absolute; left: 0; top: 6px; font-weight: 900; font-size: 28px; line-height: 1.4; color: var(--accent); }
+    .notes.row { grid-template-columns: repeat(var(--nc, 3), minmax(0, 1fr)); column-gap: 32px; }
+    .bwide .notes { margin-bottom: 8px; }
+    .cpp { margin: 20px 0 0 auto; max-width: 1180px; padding-left: 200px; position: relative; font-style: italic; font-weight: 500; font-size: 32px; line-height: 1.4; }
+    .cpp::before { content: "C++ → C#"; position: absolute; left: 0; top: 4px; font-style: normal; font-weight: 800; color: var(--accent); white-space: nowrap; }
+    .cpp.full { max-width: none; margin: 20px 0 0; }
+    .cpp.full::before { position: static; display: inline-block; margin-right: 24px; top: auto; }
+    .notes.warn li::before { color: var(--warn); }
+    .notes code { font-size: 0.84em; }
+    .notes li, .pts li, .small, .tbl td, .tbl th { overflow-wrap: anywhere; }
+    .s { -webkit-user-select: text; user-select: text; }
+    .flow.compact { gap: 0; }
+    .flow.compact .arr { width: 24px; margin: 0 6px; }
+    .notes li.cpp { font-style: italic; font-weight: 500; font-size: 32px; padding-left: 176px; }
+    .notes li.cpp::before { content: "C++ → C#"; font-style: normal; }
+    .scheme { position: relative; padding-top: 80px; }
+    .brk { position: absolute; left: 366px; width: 788px; top: 0; height: 60px; text-align: center; font: 600 36px/1.2 var(--font-mono); color: var(--accent); border-bottom: 4px solid var(--accent); }
+    .brk::before, .brk::after { content: ""; position: absolute; bottom: 0; width: 4px; height: 16px; background: var(--accent); }
+    .brk::before { left: 0; }
+    .brk::after { right: 0; }
+    .flow.compact .arr { width: 24px; margin: 0 6px; }
+    .tbl td.m { font-family: var(--font-mono); font-size: var(--msize, 28px); font-weight: 400; overflow-wrap: anywhere; }
+    .tbl td.bad { color: var(--warn); }
+    .tbl td.good { color: var(--accent); }
+    .tbl.dense th, .tbl.dense td { padding: 14px 20px; }
+    .tbl.cat th, .tbl.cat td { padding: 8px 12px; overflow-wrap: normal; white-space: nowrap; }
+    .tbl.cat td:last-child { white-space: normal; }
+    .vflow { display: grid; gap: 0; }
+    .vflow .box { padding: 18px 20px; }
+    .varr { justify-self: center; position: relative; width: 3px; height: 34px; margin: 6px 0; background: var(--fg); }
+    .varr::after { content: ""; position: absolute; left: -6px; bottom: -2px; width: 14px; height: 14px; border-right: 3px solid var(--fg); border-bottom: 3px solid var(--fg); transform: rotate(45deg); }
+    .no { position: relative; border: 4px solid var(--warn); border-radius: 28px; padding: 40px 32px; text-align: center; font-weight: 800; font-size: 40px; line-height: 1.3; color: var(--warn); overflow: hidden; }
+    .no svg { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); pointer-events: none; }
+    .cap { font-size: 32px; line-height: 1.3; color: var(--muted); margin-top: 16px; }
+    .out { background: var(--code-bg); border-radius: 28px; padding: 20px 28px 24px; font: 400 var(--osize, 28px)/1.3 var(--font-mono); white-space: pre; color: var(--fg); }
+    .out b { display: block; font: 800 28px/1 var(--font-body); color: var(--muted); margin-bottom: 14px; }
+
+    /* ---------- D — tables and schemes ---------- */
+    .tw { border: 3px solid var(--line); border-radius: 28px; overflow: hidden; background: var(--bg); }
+    .tbl { width: 100%; border-collapse: collapse; font-size: var(--tsize, 40px); line-height: 1.3; }
+    .tbl th, .tbl td { padding: 18px 24px; text-align: left; vertical-align: top; border-bottom: 2px solid var(--line); }
+    .tbl th { font-weight: 800; border-bottom: 4px solid var(--fg); }
+    .tbl tr:last-child td { border-bottom: 0; }
+    .tbl td:first-child { font-weight: 800; }
+    .tbl code { font-size: var(--msize, 0.9em); overflow-wrap: anywhere; }
+    .tbl .mono td { font-family: var(--font-mono); font-weight: 400; font-size: var(--msize, 32px); overflow-wrap: anywhere; }
+    .tbl .mono td:first-child { font-family: var(--font-body); font-weight: 800; font-size: var(--tsize, 40px); }
+    .tbl .bad td { color: var(--warn); }
+    .tbl .good td { color: var(--accent); }
+
+    .flow { display: flex; align-items: center; gap: 24px; }
+    .box { flex: 1 1 0; min-width: 0; border: 3px solid var(--line); border-radius: 28px; padding: 28px 20px; text-align: center; font-size: var(--bsize, 36px); line-height: 1.3; background: var(--bg); }
+    .box.core { border: 4px solid var(--fg); font-weight: 800; }
+    .box.acc { border-color: var(--accent); color: var(--accent); font-weight: 800; }
+    .box small { display: block; font-size: 0.78em; font-weight: 400; color: var(--muted); margin-top: 8px; }
+    .box .sub { display: block; font-family: var(--font-mono); font-size: 0.82em; margin-top: 8px; }
+    .arr { flex: none; position: relative; width: 48px; height: 3px; margin: 0 12px; background: var(--fg); }
+    .arr::after { content: ""; position: absolute; right: -2px; top: -8px; width: 16px; height: 16px; border-top: 3px solid var(--fg); border-right: 3px solid var(--fg); transform: rotate(45deg); }
+    .arr.dep { background: var(--muted); transform: scaleX(-1); }
+    .arr.dep::after { border-color: var(--muted); }
+    .arrlbl { flex: none; width: 72px; text-align: center; font-family: var(--font-mono); font-size: 28px; line-height: 1.2; color: var(--muted); }
+    .stack { display: grid; gap: 16px; }
+
+    /* ---------- dividers, cover, discussion ---------- */
+    .s.div { justify-content: center; }
+    .s.div .t { font-weight: 900; font-size: 136px; line-height: 1.05; letter-spacing: -0.02em; }
+    .s.div .k { margin-top: 32px; font-weight: 500; font-size: 44px; line-height: 1.3; }
+    .path { display: flex; list-style: none; align-items: baseline; font-weight: 800; font-size: 56px; line-height: 1.1; color: var(--muted); white-space: nowrap; }
+    .path li + li::before { content: "·"; margin: 0 20px; }
+    .path .on { color: var(--accent); }
+
+    .s.cover { justify-content: center; }
+    .cover .row { display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: 80px; align-items: center; }
+    .cover .eyebrow { font-weight: 800; font-size: 48px; line-height: 1.2; color: var(--accent); }
+    .cover h1 { margin-top: 32px; font-weight: 900; font-size: 124px; line-height: 1.04; letter-spacing: -0.025em; }
+    .cover .sub { margin-top: 40px; font-weight: 500; font-size: 40px; line-height: 1.4; }
+    .cover .plate { width: 480px; aspect-ratio: 1; border-radius: 48px; background: var(--accent); display: grid; place-items: center; }
+    .cover .plate span { font-weight: 900; font-size: 300px; line-height: 1; color: #fff; letter-spacing: -0.04em; }
+
+    .disc .row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 72px; align-items: start; flex: 1; min-height: 0; padding-top: 40px; }
+    .disc .row svg { width: 200px; height: 200px; fill: none; stroke: var(--accent); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; margin-top: 10px; }
+    .disc .q { font-weight: 900; font-size: 72px; line-height: 1.18; letter-spacing: -0.01em; max-width: 1440px; }
+    .disc .q code { font-weight: 800; }
+  </style>
+</head>
+<body>
+  <div class="deck-shell">
+    <div class="deck-stage" id="deck-stage">
+
+      <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+        <symbol id="i-ast" viewBox="0 0 44 44"><path d="M22 4l10 3 7 8 1 9-6 9-10 5-10-3-7-8-1-10 6-9z"></path><circle cx="17" cy="18" r="3.5"></circle><circle cx="27" cy="27" r="2.5"></circle></symbol>
+        <symbol id="i-gear" viewBox="0 0 44 44"><circle cx="22" cy="22" r="13"></circle><circle cx="22" cy="22" r="5"></circle><path d="M22 3v6M22 35v6M3 22h6M35 22h6M8.6 8.6l4.2 4.2M31.2 31.2l4.2 4.2M35.4 8.6l-4.2 4.2M12.8 31.2l-4.2 4.2"></path></symbol>
+        <symbol id="i-warn" viewBox="0 0 48 46"><path d="M24 5 44 40H4z"></path><path d="M24 18v10"></path><circle cx="24" cy="34" r="1.6"></circle></symbol>
+        <symbol id="i-check" viewBox="0 0 46 46"><circle cx="23" cy="23" r="20"></circle><path d="M13 24l7 7 13-15"></path></symbol>
+        <symbol id="i-talk" viewBox="0 0 48 46"><path d="M4 5h30v22H16l-8 8V27H4z"></path><path d="M40 17h4v22h-4v8l-8-8H22v-7"></path></symbol>
+        <symbol id="i-back" viewBox="0 0 44 44"><path d="M40 22H8M18 12 8 22l10 10"></path></symbol>
+      </svg>
+
+      <!-- ===== БЛОК 0 ===== -->
+      <section class="slide s cover active" data-blk="0" data-screen-label="01 Титул">
+        <div class="row">
+          <div>
+            <p class="eyebrow">Лекция 11</p>
+            <h1 style="font-size:92px">Контракт сценариев:<br>порты, посредник,<br>сессии</h1>
+            <p class="sub">Дисциплина «ООП и проектирование»</p>
+          </div>
+          <div class="plate" style="width:440px"><span style="font-size:270px">11</span></div>
+        </div>
+      </section>
+
+      <section class="slide s" data-blk="0" data-screen-label="02 Тезис лекции">
+        <div class="hd"><h2 class="t">Тезис лекции</h2><p class="k">гексагональная архитектура говорит, где граница; контракт — что через неё проходит.</p></div>
+        <ul class="pts">
+          <li>Основа приложения из модулей — строго описанный контракт со всеми сценариями: имена, входы, исходы, эффекты</li>
+          <li>Всё остальное — заменяемые адаптеры</li>
+          <li>Слово «контракт» здесь уже design by contract и шире одного интерфейса: все сообщения, результаты и предусловия сразу</li>
+        </ul>
+      </section>
+
+      <section class="slide s anti" data-blk="0" data-screen-label="03 Дырявая граница">
+        <div class="hd"><h2 class="t">Дырявая граница</h2><p class="k">что делает <code>actionCode = 3</code>? Подача? Удаление? Где список кодов?</p></div>
+        <div class="bside" style="--cw:1160px">
+          <pre class="code" style="--csize:40px" data-hl="1:w">string Execute(int actionCode, string payload);</pre>
+          <ul class="notes">
+            <li data-n="1">успех или ошибка — не понять: возврат — просто строка</li>
+            <li data-n="2">второй вход поверх этой логики не написать: нужен список кодов, а его нет</li>
+            <li data-n="3">контракт спрятан в исходниках обработчика</li>
+          </ul>
+        </div>
+        <svg class="mk" style="width:72px;height:72px;margin:48px auto 0;stroke:var(--warn)"><use href="#i-warn"></use></svg>
+      </section>
+
+      <!-- ===== БЛОК 1 ===== -->
+      <section class="slide s div" data-blk="1" data-screen-label="04 Разделитель: Порты">
+        <ul class="path"><li class="on">Порты</li><li>Посредник</li><li>Конвейер</li><li>Сессии</li><li>Контракт</li><li>Тесты</li></ul>
+        <h2 class="t" style="margin-top:48px">Порты</h2>
+        <p class="k">входной — один, выходные — по одному на зависимость</p>
+      </section>
+
+      <section class="slide s tight" data-blk="1" data-path="0" data-mk="back" data-screen-label="05 Два вида портов">
+        <div class="hd"><h2 class="t">Два вида портов</h2><p class="k">в лекции 10 это было определение; сегодня — рабочий инструмент с одним входным портом на всё приложение.</p></div>
+        <div class="def">Порт является абстракцией над реализацией BLL. Адаптер же приводит UI библиотеки (веб фреймворк, CLI, …) к вызовам методов предоставляемых BLL.</div>
+        <p class="src">формулировка курса · слайд 24</p>
+        <div class="def">Порт является абстракцией над инфраструктурным аспектом, используемым в реализации BLL. Адаптер же приводит абстракцию инфраструктурной библиотеки к абстракции порта.</div>
+        <p class="src">формулировка курса · слайд 24</p>
+      </section>
+
+      <section class="slide s tight" data-blk="1" data-path="0" data-mk="ast" data-screen-label="06 Кто что делает">
+        <div class="hd"><h2 class="t">Кто что делает</h2><p class="k">входной порт объявляет и реализует ядро; выходной объявляет ядро, реализует адаптер.</p></div>
+        <div class="bside" style="--cw:480px;align-items:center">
+          <ul class="pts">
+            <li>стрелки вызова у двух портов смотрят в разные стороны</li>
+            <li>таблица — опорный конспект: перерисуйте её в ЛР5</li>
+          </ul>
+          <div class="tw">
+            <table class="tbl" style="--tsize:36px">
+              <tbody><tr><th></th><th>Входной порт</th><th>Выходной порт</th></tr>
+              <tr><td>Смысл</td><td>что приложение умеет</td><td>что ядру нужно от мира</td></tr>
+              <tr><td>Объявляет</td><td>ядро</td><td>ядро</td></tr>
+              <tr><td>Реализует</td><td>ядро</td><td>адаптер</td></tr>
+              <tr><td>Вызывает</td><td>адаптер (UI, тест)</td><td>ядро</td></tr>
+              <tr><td>Сколько их</td><td>один <code>ISender</code></td><td>по одному на зависимость</td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide s" data-blk="1" data-path="0" data-mk="ast" data-screen-label="07 Тест — тоже адаптер">
+        <div class="hd"><h2 class="t">Тест — тоже адаптер</h2><p class="k">тесты — полноправные граждане архитектуры, не «проверки сбоку».</p></div>
+        <ul class="pts">
+          <li>Юнит-тест обработчика — драйвер входного порта: <code>new ApprovePetitionHandler(моки, сессия)</code></li>
+          <li>Мок репозитория — реализация выходного порта: <code>Substitute.For&lt;IPetitionRepository&gt;()</code></li>
+          <li>Тесту не нужны ни контейнер, ни консоль, ни хранилище</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight" data-blk="1" data-path="0" data-mk="ast" data-screen-label="08 Порты и адаптеры на нашем домене">
+        <div class="hd"><h2 class="t">Порты и адаптеры на нашем домене</h2><p class="k">один входной порт, два выходных — и зависимость смотрит в сторону ядра.</p></div>
+        <div class="flow" role="img" aria-label="Консоль вызывает ISender, ISender ведёт в ядро, ядро обращается к выходным портам IPetitionRepository и IPilotRepository, их реализуют адаптеры InMemory. Стрелки зависимостей направлены обратно, от адаптеров к ядру.">
+          <div class="box" style="flex:0 0 330px">Консоль<br>первичный адаптер</div>
+          <div class="arrs"><i class="arr"></i><i class="arr dep"></i></div>
+          <div class="box acc" style="flex:0 0 180px"><code>ISender</code><br>входной порт</div>
+          <div class="arrs"><i class="arr"></i><i class="arr dep"></i></div>
+          <div class="box core" style="flex:0 1 350px">Ядро<span class="sub">обработчики +</span><span class="sub">SessionContext</span></div>
+          <div class="arrs"><i class="arr"></i><i class="arr dep"></i></div>
+          <div class="box" style="flex:0 1 430px">выходные порты<span class="sub">IPetitionRepository</span><span class="sub">IPilotRepository</span></div>
+          <div class="arrs"><i class="arr"></i><i class="arr dep"></i></div>
+          <div class="box" style="flex:0 1 230px"><code>InMemory*</code><br>адаптеры</div>
+        </div>
+        <p class="legend">чёрная стрелка — вызов · тонкая серая, в обратную сторону — зависимость</p>
+        <ul class="pts two" style="margin-top:32px">
+          <li>вызова Infrastructure в ядро нет — есть реализация интерфейса</li>
+          <li>в лекции 10 входных портов было бы шесть: по юзкейсу на интерфейс; здесь — один</li>
+        </ul>
+      </section>
+
+      <section class="slide s anti" data-blk="1" data-path="0" data-mk="ast back" data-screen-label="09 Выходной порт диктует сценарий">
+        <div class="hd"><h2 class="t">Выходной порт диктует сценарий</h2><p class="k">не <code>IRepository&lt;T&gt;</code> «на все случаи», а глаголы сценария.</p></div>
+        <div class="bside" style="--cw:1040px">
+          <pre class="code" style="--csize:40px" data-hl="1:w">public abstract class Repository&lt;T&gt; {
+    void Add(T entity) { ... }
+    T? FindById(Guid Id) { ... }
+    IReadOnlyList&lt;T&gt; GetAll() { ... }
+}</pre>
+          <ul class="notes warn">
+            <li data-n="1">имя говорит про хранилище, а не про сценарий: что приложение умеет — из порта не видно</li>
+            <li data-n="2">«рассмотреть вариант использования» = найти по идентификатору + сохранить статус — в порте этого нет</li>
+            <li data-n="3">остаётся <code>GetAll</code>: сценарий превращается в поиск по всему списку на стороне обработчика</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="slide s" data-blk="1" data-path="0" data-screen-label="10 Справка о синонимах">
+        <div class="hd"><h2 class="t">Справка о синонимах</h2><p class="k">в зависимости от того, чьих идей мы придерживаемся, названия у «сценариев» разные.</p></div>
+        <ul class="pts">
+          <li>Названия задаёт ведущий архитектор — и команда придерживается этого выбора</li>
+          <li>Если брать как истину труды Роберта Мартина, то в книге «Чистая архитектура» это Interactor'ы</li>
+          <li>У Фаулера — gateway, у Кокбёрна — driving/driven</li>
+        </ul>
+        <p class="small">в терминах ЛР5 закреплена одна пара: входной/выходной порт — чтобы не размножать сущности</p>
+      </section>
+
+      <section class="slide s" data-blk="1" data-path="0" data-screen-label="11 Контрольная точка">
+        <div class="hd"><h2 class="t">Контрольная точка</h2><p class="k">половина экзамена по гексагональной архитектуре — одна строка таблицы.</p></div>
+        <ul class="pts">
+          <li>Входной порт: один <code>ISender</code>, объявляет и реализует ядро, вызывают адаптеры</li>
+          <li>Выходные: по одному на зависимость, объявляет ядро, реализуют адаптеры</li>
+          <li>Форма порта — от сценария, не от технологии</li>
+        </ul>
+      </section>
+
+      <!-- ===== БЛОК 2 ===== -->
+      <section class="slide s div" data-blk="2" data-screen-label="12 Разделитель: Посредник и конвейер">
+        <ul class="path"><li>Порты</li><li class="on">Посредник</li><li class="on">Конвейер</li><li>Сессии</li><li>Контракт</li><li>Тесты</li></ul>
+        <h2 class="t" style="margin-top:48px">Посредник и конвейер</h2>
+        <p class="k">один входной порт вместо шести интерфейсов; сквозные операции — в поведениях</p>
+      </section>
+
+      <section class="slide s" data-blk="2" data-path="1,2" data-mk="back" data-screen-label="13 Проблема: N интерфейсов у адаптера">
+        <div class="hd"><h2 class="t">Проблема: N интерфейсов у адаптера</h2><p class="k">шесть сценариев — шесть интерфейсов, и каждый новый сценарий правит точку входа.</p></div>
+        <ul class="pts">
+          <li>Лекция 10: один юзкейс — один интерфейс (<code>ITransferUseCase</code>); работало, пока юзкейс был один</li>
+          <li>Здесь сценариев шесть: войти, подать, список, принять, отклонить, сводка</li>
+          <li>Вопрос: как дёргать ядро, не зная ни одного юзкейса?</li>
+        </ul>
+      </section>
+
+      <section class="slide s" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="14 Один входной порт — ISender">
+        <div class="hd"><h2 class="t">Один входной порт — <code>ISender</code></h2><p class="k">сценарий — не интерфейс, а сообщение: тип-носитель данных.</p></div>
+        <ul class="pts">
+          <li><code>ITransferUseCase.Execute(command)</code> → <code>sender.Send(command)</code>: UI знает <code>ISender</code> и типы сообщений — и ничего больше</li>
+          <li>Сообщение — data-first: сначала данные, потом поведение</li>
+          <li>Мини-медиатор из лекции 10 — точная модель этого фреймворка: те же 30 строк, доведённые до генератора</li>
+        </ul>
+      </section>
+
+      <section class="slide s" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="15 Команда и запрос">
+        <div class="hd"><h2 class="t">Команда и запрос</h2><p class="k">разделение по одной линии — меняет состояние или нет.</p></div>
+        <div class="bside" style="--cw:1140px">
+          <pre class="code" style="--csize:28px" data-hl="1:a,5:a2,7:a2">public sealed record LogInCommand(string Login, string Password)
+    : ICommand&lt;LogInResult&gt;;
+
+public sealed record SubmitPetitionCommand(string Title)
+    : ICommand&lt;SubmitPetitionResult&gt;, IRequireSession;
+
+public sealed record GetPendingPetitionsQuery()
+    : IQuery&lt;IReadOnlyList&lt;PetitionDto&gt;&gt;, IRequireSession;</pre>
+          <ul class="notes">
+            <li data-n="1">команда <code>ICommand&lt;T&gt;</code> меняет состояние и возвращает результат с отказами</li>
+            <li data-n="2">запрос <code>IQuery&lt;T&gt;</code> только читает</li>
+            <li data-n="3"><code>IRequireSession</code> — маркер: предусловие «только после входа» заявлено в типе</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="slide s" data-blk="2" data-path="1,2" data-mk="ast gear" data-screen-label="16 Result-иерархия">
+        <div class="hd"><h2 class="t">Result-иерархия</h2><p class="k">список исходов — в типах, компилятор не даст пропустить ветку.</p></div>
+        <div class="bside" style="--cw:1150px">
+          <pre class="code" style="--csize:28px" data-hl="1:a,7:a">public abstract record LogInResult
+{
+    public sealed record Success(Pilot Pilot) : LogInResult;
+    public sealed record InvalidCredentials : LogInResult;
+}
+
+public abstract record ReviewPetitionResult
+{
+    public sealed record Reviewed : ReviewPetitionResult;
+    public sealed record NotFound : ReviewPetitionResult;
+    public sealed record AlreadyReviewed : ReviewPetitionResult;
+}</pre>
+          <ul class="notes">
+            <li data-n="1">закрытая иерархия: новый вариант — только в этот файл</li>
+            <li data-n="2"><code>Success</code> несёт данные (<code>Pilot</code>), отказу достаточно имени</li>
+            <li data-n="3">варианта <code>SessionClosed</code> нет: «не вошёл» — предусловие, а не исход; об этом — конвейер</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="slide s disc" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="17 Дискуссия: сколько исходов у входа">
+        <div class="row">
+          <svg aria-hidden="true"><use href="#i-talk"></use></svg>
+          <p class="q">У <code>LogInResult</code> два варианта. Какой третий вы бы добавили — и где он перестанет быть исходом входа?</p>
+        </div>
+        <p class="small">заблокированный пилот — исход; «система недоступна» — уже инфраструктура, блок 5</p>
+      </section>
+
+      <section class="slide s tight bwide" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="18 Обработчик">
+        <div class="hd"><h2 class="t">Обработчик</h2></div>
+        <pre class="code" style="--csize:28px;line-height:1.35" data-hl="14:a,15:a,16:a,17:a,18:a">public sealed class ApprovePetitionHandler(
+    IPetitionRepository petitions, SessionContext session)
+    : ICommandHandler&lt;ApprovePetitionCommand, ReviewPetitionResult&gt;
+{
+    public ValueTask&lt;ReviewPetitionResult&gt; Handle(
+        ApprovePetitionCommand command, CancellationToken cancellationToken)
+    {
+        var petition = petitions.FindById(command.PetitionId);
+        if (petition is null)
+            return new(new ReviewPetitionResult.NotFound());
+        if (petition.Status != PetitionStatus.Pending)
+            return new(new ReviewPetitionResult.AlreadyReviewed());
+
+        petitions.Save(petition with
+        {
+            Status = PetitionStatus.Approved,
+            ReviewedBy = session.RequirePilot().Id
+        });
+        return new(new ReviewPetitionResult.Reviewed());
+    }
+}</pre>
+      </section>
+
+      <section class="slide s" data-blk="2" data-path="1,2" data-screen-label="19 Как работает генератор">
+        <div class="hd"><h2 class="t">Как работает генератор</h2><p class="k">резолв обработчиков пишется при компиляции, не в рантайме.</p></div>
+        <ul class="pts">
+          <li><code>Mediator.Abstractions</code> — в ядро: сообщения, обработчики, поведения</li>
+          <li><code>Mediator.SourceGenerator</code> — в проект точки входа: генератор находит все <code>ICommand</code>/<code>IQuery</code> при сборке</li>
+          <li>Выпускает <code>AddMediator</code> и по перегрузке <code>Send</code> на каждое сообщение</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight bwide" data-blk="2" data-path="1,2" data-mk="ast gear" data-screen-label="20 Mediator.g.cs">
+        <div class="hd"><h2 class="t">Mediator.g.cs</h2><p class="k">switch по типу сообщения с прямым вызовом — никакого словаря с рефлексией.</p></div>
+        <pre class="code" style="--csize:24px" data-hl="3:a,7:a2">public const int TotalMessages = 6;
+
+public ValueTask&lt;TResponse&gt; Send&lt;TResponse&gt;(ICommand&lt;TResponse&gt; command, ...)
+    =&gt; command switch
+    {
+        LogInCommand c =&gt; Resolve&lt;LogInCommandHandler&gt;().Handle(c, ...),
+        SubmitPetitionCommand c =&gt; Resolve&lt;SubmitPetitionHandler&gt;().Handle(c, ...),
+        // ... по строке на каждое сообщение
+        _ =&gt; throw MissingMessageHandlerException...
+    };</pre>
+        <p class="cap">Mediator.g.cs — сгенерировано при сборке (сокращено)</p>
+        <ul class="notes row" style="margin-top:24px">
+          <li data-n="1"><code>TotalMessages = 6</code> — константа, посчитанная генератором по вашему решению</li>
+          <li data-n="2">открывается через F12 на <code>AddMediator</code> или в obj рядом с анализами</li>
+          <li data-n="3">сообщение без обработчика — не рантайм-исключение, а отсутствие перегрузки: ошибка компиляции</li>
+        </ul>
+      </section>
+
+      <section class="slide s" data-blk="2" data-path="1,2" data-mk="ast gear" data-screen-label="21 Контракт проверяется компилятором">
+        <div class="hd"><h2 class="t">Контракт проверяется компилятором</h2><p class="k">ровно один обработчик на каждое сообщение — или сборка красная.</p></div>
+        <ul class="pts">
+          <li>Нет обработчика — диагностика <code>MSG0005</code>; два — <code>MSG0001</code></li>
+          <li>По умолчанию — предупреждения; в ЛР5 обязательно: <code>&lt;WarningsAsErrors&gt;MSG0001;MSG0005&lt;/WarningsAsErrors&gt;</code></li>
+          <li>Пакет даёт факты, политику задаёт ваш csproj: правило курса — предупреждения генератора всегда ошибки</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="22 Что происходит при Send — конвейер">
+        <div class="hd"><h2 class="t">Что происходит при Send — конвейер</h2><p class="k">между <code>Send</code> и обработчиком — цепочка поведений; сквозная функциональность живёт там.</p></div>
+        <div class="scheme">
+          <span class="brk" aria-hidden="true">next(...)</span>
+          <div class="flow compact" role="img" aria-label="Адаптер вызывает Send, затем поведение 1 — валидатор сессии, поведение 2 — аудит, обработчик, репозиторий. Переходы между звеньями — через next.">
+            <div class="box" style="flex:0 0 190px">Адаптер</div>
+            <i class="arr"></i>
+            <div class="box acc" style="flex:0 0 140px"><code>Send</code></div>
+            <i class="arr"></i>
+            <div class="box" style="flex:0 0 380px">Поведение 1:<br>валидатор сессии</div>
+            <i class="arr"></i>
+            <div class="box" style="flex:0 0 300px">Поведение 2:<br>аудит</div>
+            <i class="arr"></i>
+            <div class="box" style="flex:0 0 280px">Обработчик</div>
+            <i class="arr"></i>
+            <div class="box" style="flex:0 0 290px">Репозиторий</div>
+          </div>
+        </div>
+        <p class="legend" style="text-align:left;margin-top:24px">порядок звеньев = порядок регистрации в контейнере</p>
+        <ul class="pts two" style="margin-top:28px">
+          <li>тот же декоратор из лекции 8, но собирает его контейнер: валидатор снаружи, обработчик в сердцевине</li>
+          <li>копировать проверку в каждый обработчик — рассинхрон; держать в посреднике — засорять транспорт; конвейер — третье, правильное место</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight bwide" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="23 Открытые дженерики: регистрация семейством">
+        <div class="hd"><h2 class="t">Открытые дженерики: регистрация семейством</h2><p class="k"><code>IPipelineBehavior&lt;,&gt;</code> — не тип, а семейство типов; один класс покрывает все сообщения.</p></div>
+        <pre class="code" style="--csize:22px;margin-bottom:24px" data-hl="2:a,3:a">// одно объявление покрывает все шесть сообщений и все будущие:
+services.AddSingleton(typeof(IPipelineBehavior&lt;,&gt;), typeof(SessionValidationBehavior&lt;,&gt;));
+services.AddSingleton(typeof(IPipelineBehavior&lt;,&gt;), typeof(MessageAuditBehavior&lt;,&gt;));
+
+// контейнер строит закрытые типы на лету, по сообщению:
+// IPipelineBehavior&lt;LogInCommand, LogInResult&gt;
+//   → SessionValidationBehavior&lt;LogInCommand, LogInResult&gt;</pre>
+        <ul class="notes row" style="--nc:2">
+          <li data-n="1"><code>AddSingleton&lt;IPipelineBehavior&lt;,&gt;, ...&gt;</code> не скомпилируется: обобщённые перегрузки требуют закрытых типов</li>
+          <li data-n="2">поэтому <code>typeof(...)</code>: перегрузка <code>AddSingleton(Type, Type)</code> принимает ровно <code>Type</code></li>
+          <li data-n="3">без открытых дженериков — по валидатору на каждое сообщение, и выгода конвейера испаряется</li>
+          <li class="cpp">Для C++-человека: это <code>std::vector</code> как шаблон и инстанциация в одном флаконе: сам по себе <code>IPipelineBehavior&lt;,&gt;</code> не существует, существуют его закрытые варианты под каждое сообщение.</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight bwide" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="24 Валидатор сессии: маркер + поведение">
+        <div class="hd"><h2 class="t">Валидатор сессии: маркер + поведение</h2><p class="k">помечено <code>IRequireSession</code>, а сессии нет — исключение, до обработчика не доходит.</p></div>
+        <pre class="code" style="--csize:22px;margin-bottom:16px" data-hl="1:a,9:a,12:w">public interface IRequireSession { }   // маркер: сценарий доступен только вошедшему
+
+public sealed class SessionValidationBehavior&lt;TMessage, TResponse&gt;(SessionContext session)
+    : IPipelineBehavior&lt;TMessage, TResponse&gt; where TMessage : IMessage
+{
+    public ValueTask&lt;TResponse&gt; Handle(TMessage message,
+        MessageHandlerDelegate&lt;TMessage, TResponse&gt; next, CancellationToken cancellationToken)
+    {
+        if (message is not IRequireSession || session.IsOpen)
+            return next(message, cancellationToken);   // не требует входа — или вход уже есть
+
+        throw new InvalidOperationException("Сначала войдите");
+    }
+}</pre>
+        <ul class="notes row" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr)">
+          <li data-n="1">маркер — пустой интерфейс: ни членов, ни методов, только смысл</li>
+          <li data-n="2">один класс на всё приложение — вместо копии проверки в каждом обработчике</li>
+          <li data-n="3">почему не <code>where TMessage : IRequireSession</code>: контейнеру пришлось бы пропускать поведение для «чужих» сообщений</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight bwide" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="25 От InvalidOperationException к DomainException">
+        <div class="hd"><h2 class="t">От InvalidOperationException к DomainException</h2><p class="k">ядро говорит «контракт нарушен», адаптер переводит в «показать пользователю».</p></div>
+        <pre class="code" style="--csize:26px" data-hl="9:a">public sealed class DomainException(string message, Exception? innerException = null)
+    : Exception(message, innerException);
+
+public sealed class ErrorHandler
+{
+    public async ValueTask&lt;T&gt; Execute&lt;T&gt;(Func&lt;ValueTask&lt;T&gt;&gt; send)
+    {
+        try { return await send(); }
+        catch (InvalidOperationException e) { throw new DomainException(e.Message, e); }
+    }
+}</pre>
+        <ul class="notes row" style="grid-template-columns:minmax(0,1.05fr) minmax(0,0.95fr) minmax(0,1.15fr)">
+          <li data-n="1"><code>InvalidOperationException</code> — язык ядра: ядро не знает, есть ли экран</li>
+          <li data-n="2"><code>DomainException</code> — словарь адаптера: объявлен в ядре, ловит и переводит внешний слой</li>
+          <li data-n="3">вызов: <code>await errorHandler.Execute(() =&gt; sender.Send(new SubmitPetitionCommand(...)))</code></li>
+        </ul>
+      </section>
+
+      <section class="slide s" data-blk="2" data-path="1,2" data-mk="lr" data-screen-label="26 Практики CQRS для ЛР5">
+        <div class="hd"><h2 class="t">Практики CQRS для ЛР5</h2><p class="k">пять строк конвенции — посредник всегда транспорт, не логика.</p></div>
+        <ul class="pts">
+          <li>Одно сообщение — один обработчик, без базовых классов: общее уходит в конвейер</li>
+          <li>Сообщение — immutable record: что отправили, то и обработано — аудит честный</li>
+          <li>Предусловия — маркерами: новая сквозная проверка = маркер + поведение, не правка десяти обработчиков</li>
+        </ul>
+        <p class="small">если в <code>Send</code> появилась ветка <code>if (message is LogInCommand)</code> — остановитесь: это бизнес-логика в транспорте</p>
+      </section>
+
+      <section class="slide s disc" data-blk="2" data-path="1,2" data-mk="ast" data-screen-label="27 Дискуссия: аудит в конвейере">
+        <div class="row">
+          <svg aria-hidden="true"><use href="#i-talk"></use></svg>
+          <p class="q">Каждое сообщение и исход пишутся в лог. Что должен знать <code>MessageAuditBehavior</code> про бизнес — и где провести границу?</p>
+        </div>
+        <p class="small">имя сообщения и результат — транспорт; смысл результата — уже бизнес</p>
+      </section>
+
+      <section class="slide s" data-blk="2" data-path="1,2" data-screen-label="28 Контрольная точка блока">
+        <div class="hd"><h2 class="t">Контрольная точка блока</h2><p class="k">один <code>ISender</code>, конвейер из поведений, «Сначала войдите» — их работа.</p></div>
+        <ul class="pts">
+          <li>Команда меняет состояние и возвращает Result-иерархию; запрос — только читает; предусловия — маркерами</li>
+          <li>Сквозная функциональность — в <code>IPipelineBehavior&lt;,&gt;</code>, регистрация открытым типом через <code>typeof(...)</code></li>
+          <li><code>IRequireSession</code> → валидатор → <code>InvalidOperationException</code> → <code>ErrorHandler</code> → <code>DomainException</code></li>
+        </ul>
+      </section>
+
+      <!-- ===== БЛОК 3 ===== -->
+      <section class="slide s div" data-blk="3" data-screen-label="29 Разделитель: Сессия = Scope">
+        <ul class="path"><li>Порты</li><li>Посредник</li><li>Конвейер</li><li class="on">Сессии</li><li>Контракт</li><li>Тесты</li></ul>
+        <h2 class="t" style="margin-top:48px">Сессия = Scope</h2>
+        <p class="k">где живёт состояние: общее — в приложении, сессионное — в скоупе</p>
+      </section>
+
+      <section class="slide s tight" data-blk="3" data-path="3" data-mk="ast" data-screen-label="30 Два времени жизни этой лабораторной">
+        <div class="hd"><h2 class="t">Два времени жизни этой лабораторной</h2><p class="k">данные — Singleton, сессия — Scoped; transient не используется.</p></div>
+        <div class="bside" style="--cw:520px;align-items:center">
+          <ul class="pts">
+            <li>репозитории общие: варианты использования переживают выход пилота</li>
+            <li>таблица почти целиком переносится в ЛР5</li>
+          </ul>
+          <div class="tw">
+            <table class="tbl" style="--tsize:36px;--msize:32px">
+              <tbody><tr><th style="width:26%">Время жизни</th><th style="width:46%">Что</th><th>Почему</th></tr>
+              <tr><td>Singleton</td><td><code>InMemoryPetitionRepository</code>,<br><code>InMemoryPilotRepository</code></td><td>общие данные приложения</td></tr>
+              <tr><td>Scoped</td><td><code>SessionContext</code>, посредник, поведения, обработчики</td><td>живут одну сессию</td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide s" data-blk="3" data-path="3" data-mk="ast gear" data-screen-label="31 Поток сессии">
+        <div class="hd"><h2 class="t">Поток сессии</h2><p class="k">одна попытка входа — один скоуп; конец <code>using</code> — пилот вышел.</p></div>
+        <div class="bside" style="--cw:1190px">
+          <pre class="code" style="--csize:28px" data-hl="6:a,9:a,11:a2">var options = new ServiceProviderOptions {
+    ValidateScopes = true,
+    ValidateOnBuild = true
+};
+
+await using var root = services.BuildServiceProvider(options);
+var scopeFactory = root.GetRequiredService&lt;IServiceScopeFactory&gt;();
+
+await using (var anon = scopeFactory.CreateAsyncScope()) // сессии нет
+{
+    var sender = anon.ServiceProvider.GetRequiredService&lt;ISender&gt;();
+    // SubmitPetitionCommand помечен IRequireSession, сессия не открыта:
+    // Валидатор бросает исключение,
+    // ErrorHandler превращает его в «Сначала войдите»
+}</pre>
+          <ul class="notes">
+            <li data-n="1">Обратите внимание, что <code>ISender</code> всегда доступен всем, в этом суть паттерна посредник.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="slide s tight bwide" data-blk="3" data-path="3" data-mk="ast gear" data-screen-label="32 Поток сессии — продолжение">
+        <div class="hd"><h2 class="t">Поток сессии — продолжение</h2><p class="k">вход и сводка — каждый из своего скоупа; конец <code>using</code> — пилот вышел.</p></div>
+        <pre class="code" style="--csize:24px" data-hl="2:a,4:a2,12:a">await using (var session = scopeFactory.CreateAsyncScope())         // попытка входа = новый скоуп
+{
+    var sender = session.ServiceProvider.GetRequiredService&lt;ISender&gt;(); // только из скоупа
+
+    var login = await sender.Send(new LogInCommand("A", "пароль-А"));   // обработчик открывает SessionContext
+    await sender.Send(new SubmitPetitionCommand(
+        "Предоставить публичный доступ к перерабатывающим станциям Moon Mining Inc."));
+}
+// конец using — пилот вышел
+
+await using (var summary = scopeFactory.CreateAsyncScope())         // сводка — тоже из скоупа
+{
+    var result = await summary.ServiceProvider.GetRequiredService&lt;ISender&gt;().Send(new GetWorkSummaryQuery());
+}</pre>
+        <ul class="notes row">
+          <li data-n="1">вход — тоже команда: меняет состояние, только сессионное</li>
+          <li data-n="2"><code>ISender</code> везде из скоупа, никогда из корня</li>
+          <li data-n="3">сводка — служебный скоуп без сессии</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight" data-blk="3" data-path="3" data-mk="ast" data-screen-label="33 Контракт сессии">
+        <div class="hd"><h2 class="t">Контракт сессии</h2></div>
+        <pre class="code" style="--csize:36px">internal sealed class SessionContext
+{
+    private Pilot? _pilot;
+
+    public bool IsOpen =&gt; _pilot is not null;
+
+    public void Open(Pilot pilot) =&gt; _pilot = pilot;
+    public void Close() =&gt; _pilot = null;
+
+    public Pilot RequirePilot() =&gt; _pilot ?? throw new UnauthorizedException();
+}</pre>
+      </section>
+
+      <section class="slide s bwide" data-blk="3" data-path="3" data-mk="ast" data-screen-label="34 ServiceLifetime.Scoped обязателен">
+        <div class="hd"><h2 class="t"><code>ServiceLifetime.Scoped</code> обязателен</h2><p class="k">Singleton-обработчик не может зависеть от Scoped-сессии — captive dependency из лекции 9.</p></div>
+        <pre class="code" style="--csize:24px" data-hl="1:a">services.AddMediator(o =&gt; o.ServiceLifetime = ServiceLifetime.Scoped); // литерал: значение читается при компиляции</pre>
+        <ul class="notes row">
+          <li data-n="1">по умолчанию — Singleton: со <code>SessionContext</code> не соберётся</li>
+          <li data-n="2">значение — только литералом: переменная даёт исключение в рантайме</li>
+          <li data-n="3">посредник берёт обработчиков из того контейнера, откуда разрешён сам</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight anti" data-blk="3" data-path="3" data-mk="ast gear" data-screen-label="35 Ловушки: с проверкой и без">
+        <div class="hd"><h2 class="t">Ловушки: с проверкой и без</h2><p class="k">без валидации ошибка не исчезает — превращается из громкой в тихую.</p></div>
+        <div class="bside" style="--cw:400px;align-items:center">
+          <ul class="pts">
+            <li>исходы — из реального запуска, не придуманы</li>
+            <li>вторая строка — самый тихий баг ЛР5: чужая открытая сессия</li>
+          </ul>
+          <div class="tw">
+            <table class="tbl" style="--tsize:30px;--msize:26px">
+              <tbody><tr><th style="width:19%">Ошибка</th><th style="width:36%">С <code>ValidateScopes</code></th><th>Без проверки</th></tr>
+              <tr><td><code>ISender</code> из корня</td><td class="m">Cannot resolve scoped service 'Mediator.ISender' from root provider</td><td>вход открывается в корне, команды из скоупов видят свой закрытый контекст — «Сначала войдите»</td></tr>
+              <tr><td>Забыт <code>ServiceLifetime.Scoped</code></td><td class="m">Cannot consume scoped service 'SessionContext' from singleton 'SubmitPetitionHandler'</td><td class="bad">сессия не умирает со скоупом: следующий скоуп подаёт вариант использования от имени пилота А</td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide s bwide" data-blk="3" data-path="3" data-screen-label="36 Включить проверки явно">
+        <div class="hd"><h2 class="t">Включить проверки явно</h2><p class="k">одна строка — и обе ловушки падают при старте, а не в демо.</p></div>
+        <pre class="code" data-hl="2:a">await using var root = services.BuildServiceProvider(
+    new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });</pre>
+        <ul class="notes row">
+          <li data-n="1">у <code>BuildServiceProvider()</code> проверки выключены по умолчанию: цена — производительность</li>
+          <li data-n="2">в ASP.NET Core включены в Development; мы в консоли — включаем руками</li>
+          <li data-n="3">потокобезопасность не нужна: сессии в ЛР5 последовательны</li>
+        </ul>
+      </section>
+
+      <section class="slide s disc" data-blk="3" data-path="3" data-mk="ast" data-screen-label="37 Дискуссия: две сессии параллельно">
+        <div class="row">
+          <svg aria-hidden="true"><use href="#i-talk"></use></svg>
+          <p class="q">Два пилота работают одновременно, в двух потоках. Что сломается первым — и что менять: репозиторий, сессию или конвейер?</p>
+        </div>
+        <p class="small">ответ курса: параллельность — отдельная история про блокировки и <code>ConcurrentDictionary</code>; в ЛР5 её нет</p>
+      </section>
+
+      <section class="slide s" data-blk="3" data-path="3" data-screen-label="38 Контрольная точка блока">
+        <div class="hd"><h2 class="t">Контрольная точка блока</h2><p class="k">состояние размещено — общее в Singleton, сессионное в Scoped.</p></div>
+        <ul class="pts">
+          <li>Попытка входа = скоуп; выход = конец скоупа; <code>ISender</code> — только из скоупа</li>
+          <li><code>ServiceLifetime.Scoped</code> литералом, иначе captive dependency</li>
+          <li>контракт сессии — nullable-аннотации и <code>RequirePilot()</code>, не <code>!</code></li>
+        </ul>
+        <p class="small"><code>ValidateScopes</code> + <code>ValidateOnBuild</code> включить явно: тишина без них дороже шума</p>
+      </section>
+
+      <!-- ===== БЛОК 4 ===== -->
+      <section class="slide s div" data-blk="4" data-screen-label="39 Разделитель: Именование">
+        <ul class="path"><li>Порты</li><li>Посредник</li><li>Конвейер</li><li>Сессии</li><li class="on">Контракт</li><li>Тесты</li></ul>
+        <h2 class="t" style="margin-top:48px">Именование</h2>
+        <p class="k">имя — первая строка документации</p>
+      </section>
+
+      <section class="slide s tight" data-blk="4" data-path="4" data-mk="lr ast" data-screen-label="40 Конвенция: таблица имён">
+        <div class="hd"><h2 class="t">Конвенция: таблица имён</h2><p class="k">откройте папку Messages — перед вами список возможностей приложения.</p></div>
+        <div class="bside" style="--cw:460px;align-items:center">
+          <ul class="pts">
+            <li>таблица уходит в текст ЛР5 целиком — это конвенция курса</li>
+            <li><code>ReviewPetitionResult</code> общий для accept и reject: имя само подсказало переиспользование</li>
+          </ul>
+          <div class="tw">
+            <table class="tbl dense" style="--tsize:28px;--msize:28px">
+              <colgroup><col style="width:230px"><col style="width:420px"><col></colgroup>
+              <tbody><tr><th>Роль</th><th>Шаблон</th><th>Пример</th></tr>
+              <tr><td>Команда</td><td><code>&lt;Глагол&gt;&lt;Объект&gt;Command</code><br>: <code>ICommand&lt;Result&gt;</code></td><td><code>SubmitPetitionCommand</code></td></tr>
+              <tr><td>Запрос</td><td><code>Get&lt;Объект&gt;Query</code><br>: <code>IQuery&lt;Dto&gt;</code></td><td><code>GetPendingPetitionsQuery</code></td></tr>
+              <tr><td>Результат</td><td><code>&lt;Сообщение&gt;Result</code>:<br>успех + по записи на отказ</td><td><code>ReviewPetitionResult</code><br><code>.AlreadyReviewed</code></td></tr>
+              <tr><td>Обработчик</td><td><code>&lt;Сообщение&gt;Handler</code></td><td><code>ApprovePetitionHandler</code></td></tr>
+              <tr><td>Маркер предусловия</td><td><code>IRequire&lt;Условие&gt;</code></td><td><code>IRequireSession</code></td></tr>
+              <tr><td>Выходной порт / реализация</td><td><code>I&lt;Сущность&gt;Repository</code><br><code>&lt;Технология&gt;&lt;Порт&gt;</code></td><td><code>IPetitionRepository</code><br><code>InMemoryPetitionRepository</code></td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide s anti warnslide" data-blk="4" data-path="4" data-screen-label="41 Анти-имена">
+        <div class="hd"><h2 class="t">Анти-имена</h2><p class="k"><code>IPetitionService</code> не говорит, что делает, — значит, не описывает ничего.</p></div>
+        <ul class="pts warn">
+          <li><code>IManager</code>, <code>IHelper</code>, <code>DoWork</code>, <code>Process</code> — глаголы «сделать что-то» не несут сценария</li>
+          <li><code>bool</code> как результат команды: что <code>false</code>? какая из трёх причин? имя варианта отвечает, <code>false</code> — никогда</li>
+          <li><code>Dto</code>/<code>Model</code>/<code>Data</code> вперемешку — одно понятие, три суффикса; в конвенции курса — <code>Dto</code></li>
+        </ul>
+        <p class="small">проверка: одногруппник называет сценарий по имени типа; не смог — имя плохое</p>
+      </section>
+
+      <section class="slide s" data-blk="4" data-path="4" data-mk="ast" data-screen-label="42 Одно понятие — одно имя">
+        <div class="hd"><h2 class="t">Одно понятие — одно имя</h2><p class="k">имена проектов — по роли в архитектуре; для адаптера роль = порт + технология.</p></div>
+        <ul class="pts">
+          <li><code>MoonMining.Core</code>, <code>MoonMining.Persistence</code>, <code>MoonMining.Presentation</code> — по слоям</li>
+          <li><code>MoonMining.InMemory</code> или <code>MoonMining.Sqlite</code> — по адаптеру: видно и порт, и технологию</li>
+          <li>не <code>Utils</code> и не <code>Common</code>: «общее» — свалка без роли</li>
+        </ul>
+      </section>
+
+      <section class="slide s" data-blk="4" data-path="4" data-screen-label="43 Контрольная точка блока">
+        <div class="hd"><h2 class="t">Контрольная точка блока</h2><p class="k">имя — дешёвое качество: стоит секунду раздумья, живёт годы.</p></div>
+        <ul class="pts">
+          <li>Имя — интерфейс для читателя: сценарий, результат, роль — без чтения тела</li>
+          <li>Конвенция ЛР5 — таблица слайда 40, дословно в текст задания</li>
+          <li>Анти-имена — список запретов слайда 41</li>
+        </ul>
+      </section>
+
+      <!-- ===== БЛОК 5 ===== -->
+      <section class="slide s div" data-blk="5" data-screen-label="44 Разделитель: Каталог сообщений">
+        <ul class="path"><li>Порты</li><li>Посредник</li><li>Конвейер</li><li>Сессии</li><li class="on">Контракт</li><li>Тесты</li></ul>
+        <h2 class="t" style="margin-top:48px">Каталог сообщений</h2>
+        <p class="k">строго описанный — значит перечислимый</p>
+      </section>
+
+      <section class="slide s" data-blk="5" data-path="4" data-mk="lr" data-screen-label="45 Что значит «строго описанный»">
+        <div class="hd"><h2 class="t">Что значит «строго описанный»</h2><p class="k">по каждому сценарию перечислены актёр, предусловие, вход, успех, отказы, эффекты.</p></div>
+        <ul class="pts">
+          <li>Это видно без чтения реализации — по типам и по каталогу</li>
+          <li>Проверка: «покажите список всех сценариев и их исходов» — без открытия кода</li>
+          <li>Предусловие — отдельной колонкой, не внутри исходов: сценарий, не начавшийся, не имеет исходов</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight" data-blk="5" data-path="4" data-mk="lr ast" data-screen-label="46 Каталог сообщений">
+        <div class="hd"><h2 class="t">Каталог сообщений</h2><p class="k">шесть строк — и приложение описано целиком: пишется до кода, сдаётся с ним.</p></div>
+        <div class="tw">
+          <table class="tbl cat" style="--tsize:28px;--msize:26px">
+            <colgroup><col style="width:345px"><col style="width:165px"><col style="width:215px"><col style="width:325px"><col style="width:300px"><col></colgroup>
+            <tbody><tr><th>Сообщение</th><th>Вид</th><th>Предусловие</th><th>Успех</th><th>Отказы</th><th>Эффекты</th></tr>
+            <tr><td><code>LogInCommand</code></td><td>команда</td><td>—</td><td><code>Success(Pilot)</code></td><td><code>InvalidCredentials</code></td><td>открывает сессию</td></tr>
+            <tr><td><code>SubmitPetitionCommand</code></td><td>команда</td><td>вход</td><td><code>Submitted(PetitionId)</code></td><td><code>InvalidTitle</code></td><td><code>Add</code> от текущего пилота</td></tr>
+            <tr><td><code>GetPendingPetitionsQuery</code></td><td>запрос</td><td>вход</td><td>список <code>PetitionDto</code></td><td>—</td><td>чтение</td></tr>
+            <tr><td><code>ApprovePetitionCommand</code></td><td>команда</td><td>вход</td><td><code>Reviewed</code></td><td><code>NotFound</code>,<br><code>AlreadyReviewed</code></td><td><code>Save</code> со статусом <code>Approved</code></td></tr>
+            <tr><td><code>RejectPetitionCommand</code></td><td>команда</td><td>вход</td><td><code>Reviewed</code></td><td>те же</td><td><code>Save</code> со статусом <code>Rejected</code></td></tr>
+            <tr><td><code>GetWorkSummaryQuery</code></td><td>запрос</td><td>—</td><td><code>WorkSummary</code></td><td>—</td><td>чтение</td></tr>
+          </tbody></table>
+        </div>
+        <ul class="pts two" style="margin-top:28px">
+          <li>у команд отказы есть всегда; у запросов — нет</li>
+          <li>каталог — проектный артефакт и чек-лист приёма работы</li>
+        </ul>
+      </section>
+
+      <section class="slide s" data-blk="5" data-path="4" data-mk="ast" data-screen-label="47 Правила типов контракта">
+        <div class="hd"><h2 class="t">Правила типов контракта</h2><p class="k">доменные сущности наружу не отдаются — отдал сущность, отдал инварианты.</p></div>
+        <ul class="pts">
+          <li>Из чтения — DTO (<code>PetitionDto</code>), из создания — идентификаторы (<code>PetitionId</code>)</li>
+          <li>Ни одного типа фреймворка в контракте: <code>CancellationToken</code> — в <code>Handle</code>, не в record</li>
+          <li>Предусловия — маркерами: «кто делает» знает <code>SessionContext</code>, не отправитель</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight" data-blk="5" data-path="4" data-screen-label="48 Политика ошибок: четыре вида сбоев">
+        <div class="hd"><h2 class="t">Политика ошибок: четыре вида сбоев</h2><p class="k">бизнес-отказ — не исключение; стек-трейс при неверном пароле — ошибка проектирования.</p></div>
+        <div class="bside" style="--cw:440px;align-items:center">
+          <ul class="pts">
+            <li>критерий первой строки: знал ли пользователь, что так бывает</li>
+            <li><code>Result</code> описывает исходы выполненного сценария, не причины, по которым он не стартовал</li>
+          </ul>
+          <div class="tw">
+            <table class="tbl" style="--tsize:32px;--msize:26px">
+              <tbody><tr><th style="width:28%">Вид сбоя</th><th style="width:31%">Пример</th><th>Механизм</th></tr>
+              <tr><td>Ожидаемое пользователем</td><td>неверный пароль, уже рассмотрено</td><td>вариант результата</td></tr>
+              <tr><td>Нарушенное предусловие</td><td>не вошёл</td><td><code>InvalidOperationException</code> → <code>ErrorHandler</code> → <code>DomainException</code></td></tr>
+              <tr><td>Ошибка программиста</td><td>null в команду, отрицательный ID</td><td>исключение</td></tr>
+              <tr><td>Сбой инфраструктуры</td><td>хранилище упало</td><td>исключение; ловит верхний уровень адаптера</td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide s" data-blk="5" data-path="4" data-mk="ast" data-screen-label="49 Кто что проверяет">
+        <div class="hd"><h2 class="t">Кто что проверяет</h2><p class="k">правило живёт в одном месте — иначе консоль проверит, Web-контроллер забудет.</p></div>
+        <ul class="pts">
+          <li>Формат ввода — адаптер, до отправки: не распарсилось — сообщение даже не отправляется</li>
+          <li>Предусловие — валидатор конвейера по маркеру; бизнес-правила — обработчик, вариантами результата</li>
+          <li>Постусловие: после <code>ApprovePetitionCommand</code> репозиторий получил <code>Save</code> со статусом <code>Approved</code> — проверяется моком</li>
+        </ul>
+      </section>
+
+      <!-- ===== БЛОК 6 ===== -->
+      <section class="slide s div" data-blk="6" data-screen-label="50 Разделитель: Первичный адаптер">
+        <ul class="path"><li>Порты</li><li>Посредник</li><li>Конвейер</li><li>Сессии</li><li class="on">Контракт</li><li class="on">Тесты</li></ul>
+        <h2 class="t" style="margin-top:48px">Первичный адаптер</h2>
+        <p class="k">тонкий слой: перевести — отправить — показать</p>
+      </section>
+
+      <section class="slide s" data-blk="6" data-path="4,5" data-mk="ast" data-screen-label="51 Действие пользователя → экран">
+        <div class="hd"><h2 class="t">Действие пользователя → экран</h2><p class="k">адаптер скучен — и это измеримо: 5–7 строк на действие.</p></div>
+        <div style="display:grid;grid-template-columns:520px minmax(0,1fr) 400px;gap:56px;align-items:center;flex:1;min-height:0">
+          <ul class="pts">
+            <li>ветка «а если уже рассмотрено…» в адаптере — не его дело: обработчик уже вернул <code>AlreadyReviewed</code></li>
+            <li>мерка толщины — длина метода: 20 строк — граница поехала в UI</li>
+          </ul>
+          <div class="vflow" role="img" aria-label="Цепочка: действие пользователя, открыть скоуп, sender.Send с сообщением, разобрать вариант результата, показать фразу.">
+            <div class="box">Действие пользователя</div>
+            <i class="varr"></i>
+            <div class="box">Открыть скоуп</div>
+            <i class="varr"></i>
+            <div class="box acc"><code>sender.Send(сообщение)</code></div>
+            <i class="varr"></i>
+            <div class="box">Разобрать вариант результата</div>
+            <i class="varr"></i>
+            <div class="box">Показать фразу</div>
+          </div>
+          <div class="no">бизнес-правила? — не сюда<svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M6 6 94 94" fill="none" stroke="var(--warn)" stroke-width="2.5" vector-effect="non-scaling-stroke"></path></svg></div>
+        </div>
+      </section>
+
+      <section class="slide s bwide anti" data-blk="6" data-path="4,5" data-mk="ast" data-screen-label="52 Автор — из сессии, не из сообщения">
+        <div class="hd"><h2 class="t">Автор — из сессии, не из сообщения</h2><p class="k">подменить <code>PilotId</code> в сообщении — одна строка; поля просто нет.</p></div>
+        <pre class="code" data-hl="2:w,5:a">// ПЛОХО: pilotId приходит из запроса пользователя
+public sealed record SubmitPetitionCommand(Guid PilotId, string Title);
+
+// ХОРОШО: автор — из SessionContext, в сообщении его нет
+public sealed record SubmitPetitionCommand(string Title);
+// конвейер: session.RequirePilot().Id — автор того, кто реально отправил</pre>
+        <ul class="notes row">
+          <li data-n="1">всё «кто это делает» — из сессии; в сообщении — только «что сделать»</li>
+          <li data-n="2">тот же принцип в Web API: <code>User.Id</code> из аутентификации, не из тела запроса</li>
+          <li data-n="3"><code>IRequireSession</code> гарантирует сессию, <code>RequirePilot()</code> возвращает пилота — авторство становится фактом инфраструктуры</li>
+        </ul>
+      </section>
+
+      <section class="slide s tight" data-blk="6" data-path="4,5" data-mk="ast gear" data-screen-label="53 ErrorHandler в адаптере">
+        <div class="hd"><h2 class="t">ErrorHandler в адаптере</h2><p class="k">если сессии не было — <code>DomainException</code> наружу, внешний цикл печатает «Сначала войдите».</p></div>
+        <div class="bside" style="--cw:1120px">
+          <pre class="code" style="--csize:21px" data-hl="5:a">public sealed class SpectreAdapter(ISender sender, ErrorHandler errorHandler)
+{
+    public async Task SubmitPetition(string title)
+    {
+        var result = await errorHandler.Execute(
+            () =&gt; sender.Send(new SubmitPetitionCommand(title)));
+
+        AnsiConsole.MarkupLine(result switch
+        {
+            SubmitPetitionResult.Submitted =&gt; "[green]Подано[/]",
+            SubmitPetitionResult.InvalidTitle =&gt; "[red]Пустой заголовок[/]",
+            _ =&gt; throw new InvalidOperationException("Неизвестный вариант результата")
+        });
+    }
+}</pre>
+          <ul class="notes">
+            <li data-n="1">ни проверки сессии (конвейер), ни паролей, ни репозиториев</li>
+            <li data-n="2"><code>_ =&gt; throw</code> обязателен: гасит <code>CS8509</code> и документирует забытый вариант</li>
+            <li data-n="3">если метод экрана длиннее этого слайда — что-то не так</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="slide s" data-blk="6" data-path="4,5" data-mk="lr" data-screen-label="54 Три фреймворка — одна таблица">
+        <div class="hd"><h2 class="t">Три фреймворка — одна таблица</h2><p class="k">выбор фреймворка не меняет ядро ни на строчку — в этом весь смысл порта.</p></div>
+        <div class="bside" style="--cw:480px;align-items:center">
+          <ul class="pts">
+            <li>Spectre — рекомендация большинству: вопросы-ответы, идеально для «вошёл → подал → вышел»</li>
+            <li>версии стабильные на NuGet, собраны по документации — проверить перед выдачей задания</li>
+          </ul>
+          <div class="tw">
+            <table class="tbl" style="--tsize:30px;--msize:28px">
+              <tbody><tr><th style="width:26%">Фреймворк</th><th style="width:25%">Модель</th><th>Риск</th></tr>
+              <tr><td><code>Spectre.Console</code> 0.57</td><td>последовательные запросы</td><td>минимальный; ближе всего к классической консоли</td></tr>
+              <tr><td><code>Terminal.Gui</code> 2.6</td><td>событийная TUI: views, layout</td><td>самый высокий порог; примеры из сети — на v1, с v2 несовместимы</td></tr>
+              <tr><td><code>RazorConsole.Core</code> 0.7 (1.0 — альфа)</td><td>Razor-компоненты поверх Spectre</td><td>самый молодой, API меняется</td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide s" data-blk="6" data-path="4,5" data-mk="ast gear" data-screen-label="55 Одно ядро — три входа">
+        <div class="hd"><h2 class="t">Одно ядро — три входа</h2><p class="k">разница между тремя запусками — только проект точки входа.</p></div>
+        <ul class="pts">
+          <li>Приготовлено заранее: <code>MoonMining.Spectre</code>, <code>MoonMining.Tui</code>, <code>MoonMining.Razor</code> на одном <code>MoonMining.Core</code></li>
+          <li>Живой кодинг TUI не показывать — переключение <code>--project</code></li>
+          <li>Четвёртый вход — Web API — ещё один проект точки входа и ноль правок ядра</li>
+        </ul>
+      </section>
+
+      <!-- ===== БЛОК 7 ===== -->
+      <section class="slide s div" data-blk="7" data-screen-label="56 Разделитель: Тесты">
+        <ul class="path"><li>Порты</li><li>Посредник</li><li>Конвейер</li><li>Сессии</li><li>Контракт</li><li class="on">Тесты</li></ul>
+        <h2 class="t" style="margin-top:48px">Тесты</h2>
+        <p class="k">контрактом считается только то, что проверено</p>
+      </section>
+
+      <section class="slide s bwide" data-blk="7" data-path="5" data-mk="ast" data-screen-label="57 Обработчик и валидатор — обычные классы">
+        <div class="hd"><h2 class="t">Обработчик и валидатор — обычные классы</h2><p class="k">ни посредника, ни контейнера — <code>new</code>, моки, прямой вызов.</p></div>
+        <pre class="code" style="--csize:24px" data-hl="9:a">[Fact]
+public async Task Approve_pending_petition_saves_approved()
+{
+    var petitions = Substitute.For&lt;IPetitionRepository&gt;();
+    petitions.FindById(id).Returns(pendingPetition);
+    var session = new SessionContext();
+    session.Open(pilotB);
+
+    var handler = new ApprovePetitionHandler(petitions, session);
+    var result = await handler.Handle(new ApprovePetitionCommand(id), CancellationToken.None);
+
+    Assert.IsType&lt;ReviewPetitionResult.Reviewed&gt;(result);
+    await petitions.Received(1).Save(Arg.Is&lt;Petition&gt;(u =&gt; u.Status == PetitionStatus.Approved));
+}</pre>
+        <ul class="notes row" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr)">
+          <li data-n="1">моки — NSubstitute: мок репозитория — реализация выходного порта</li>
+          <li data-n="2">живая <code>SessionContext</code> — просто объект</li>
+        </ul>
+      </section>
+
+      <section class="slide s bwide" data-blk="7" data-path="5" data-mk="ast" data-screen-label="58 Обработчик и валидатор — продолжение">
+        <div class="hd"><h2 class="t">Обработчик и валидатор — продолжение</h2><p class="k">ни посредника, ни контейнера — <code>new</code>, моки, прямой вызов.</p></div>
+        <pre class="code" style="--csize:23px" data-hl="8:a2">[Fact]
+public async Task Session_validation_rejects_submit_without_login()
+{
+    var session = new SessionContext();                       // не открыта
+    var behavior = new SessionValidationBehavior&lt;SubmitPetitionCommand, SubmitPetitionResult&gt;(session);
+
+    var act = () =&gt; behavior.Handle(new SubmitPetitionCommand("Заголовок"),
+        static (m, _) =&gt; ValueTask.FromResult(new SubmitPetitionResult.Submitted(m.Title)), // next — заглушка
+        CancellationToken.None);
+
+    var ex = await Assert.ThrowsAsync&lt;InvalidOperationException&gt;(act);
+    Assert.Equal("Сначала войдите", ex.Message);
+}</pre>
+        <ul class="notes row" style="--nc:2">
+          <li data-n="1">делегат <code>next</code> — заглушка: если валидатор ошибётся и пропустит, тест заметит</li>
+          <li data-n="2">утверждение — точный текст «Сначала войдите»: контракт предусловия, записанный тестом</li>
+        </ul>
+      </section>
+
+      <section class="slide s" data-blk="7" data-path="5" data-mk="lr ast" data-screen-label="59 Каждый исход — минимум один тест">
+        <div class="hd"><h2 class="t">Каждый исход — минимум один тест</h2><p class="k">каталог — план тестирования: строка каталога = набор тестов по исходам.</p></div>
+        <ul class="pts">
+          <li>Три исхода <code>ApprovePetition</code> — минимум три теста плюс предусловия</li>
+          <li><code>Received</code>/<code>DidNotReceive</code> для эффектов: при <code>AlreadyReviewed</code> — <code>Save</code> не вызывался; при <code>NotFound</code> — репозиторий не трогали</li>
+          <li>отказ, который пишет в базу, хуже отказа, который не пришёл</li>
+        </ul>
+        <p class="small">если тесту нужна консоль или база — граница не там: логика утекла в адаптер или репозиторий</p>
+      </section>
+
+      <section class="slide s div" data-screen-label="60 Вопросы">
+        <h2 class="t" style="font-size:140px;align-self:center;text-align:center">вопросы?</h2>
+      </section>
+
+    </div>
+  </div>
+
+  <script>
+    /* Deck helpers: footer number, lecture-path indicator, corner markers, code highlighting. */
+    (function () {
+      var NAMES = ['Порты', 'Посредник', 'Конвейер', 'Сессии', 'Контракт', 'Тесты'];
+      var ICONS = { ast: 'i-ast', gear: 'i-gear' };
+      var counts = {};
+      var slides = document.querySelectorAll('.s');
+      for (var i = 0; i < slides.length; i++) {
+        var s = slides[i];
+        var b = s.getAttribute('data-blk');
+        if (b === null) continue;
+        counts[b] = (counts[b] || 0) + 1;
+
+        var mk = (s.getAttribute('data-mk') || '').split(' ').filter(Boolean);
+        if (mk.length) {
+          var corner = document.createElement('div');
+          corner.className = 'corner';
+          corner.setAttribute('aria-hidden', 'true');
+          corner.innerHTML = mk.map(function (m) {
+            if (m === 'lr') return '<span class="lr">ЛР5</span>';
+            if (m === 'back') return '<span class="back"><svg><use href="#i-back"/></svg>лекция 10</span>';
+            return '<svg class="mk"><use href="#' + (ICONS[m] || '') + '"/></svg>';
+          }).join('');
+          s.appendChild(corner);
+        }
+
+        var path = (s.getAttribute('data-path') || '').split(',').filter(Boolean);
+        if (path.length) {
+          var mini = document.createElement('div');
+          mini.className = 'mini';
+          mini.setAttribute('aria-hidden', 'true');
+          mini.innerHTML = NAMES.map(function (n, j) {
+            return '<span' + (path.indexOf(String(j)) > -1 ? ' class="on"' : '') + '>' + n + '</span>';
+          }).join('');
+        }
+
+        var ft = document.createElement('footer');
+        ft.className = 'ft';
+        ft.innerHTML = '<span class="num">' + b + '.' + counts[b] + '</span>' + (mini ? mini.outerHTML : '');
+        s.appendChild(ft);
+      }
+    })();
+
+    /* Scroll navigation and text selection.
+       - wheel / trackpad swipe flips the slide (one gesture = one slide);
+       - a drag or a click on already selected text must not flip the slide.
+       Navigation goes through the deck protocol message the framework listens to. */
+    (function () {
+      var acc = 0, lock = 0, lastWheel = 0, downX = 0, downY = 0, dragged = false, downOnSelection = false;
+      function nav(action) {
+        try { window.postMessage({ type: 'od:slide', action: action, protocolVersion: 1 }, '*'); } catch (_) {}
+      }
+      function selectionHas(x, y) {
+        try {
+          var sel = window.getSelection();
+          if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+          return sel.getRangeAt(0).isPointInRange(document.elementFromPoint(x, y), 0);
+        } catch (_) { return false; }
+      }
+      window.addEventListener('wheel', function (e) {
+        if (e.ctrlKey) return; // pinch-zoom is not navigation
+        var now = Date.now();
+        if (now < lock) { e.preventDefault(); return; }
+        if (now - lastWheel > 240) acc = 0;
+        lastWheel = now;
+        var d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (e.deltaMode === 1) d *= 20; else if (e.deltaMode === 2) d *= 400;
+        acc += d;
+        if (Math.abs(acc) >= 60) { nav(acc > 0 ? 'next' : 'prev'); acc = 0; lock = now + 650; }
+        e.preventDefault();
+      }, { passive: false, capture: true });
+      window.addEventListener('mousedown', function (e) {
+        downX = e.clientX; downY = e.clientY; dragged = false;
+        downOnSelection = selectionHas(e.clientX, e.clientY);
+      }, true);
+      window.addEventListener('mousemove', function (e) {
+        if (Math.abs(e.clientX - downX) > 6 || Math.abs(e.clientY - downY) > 6) dragged = true;
+      }, true);
+      window.addEventListener('click', function (e) {
+        if (dragged || downOnSelection) { e.stopPropagation(); e.preventDefault(); }
+      }, true);
+    })();
+
+    /* Code painting: line highlights from data-hl ("line:class,...") and light syntax colouring.
+       The text is never changed — only wrapped in spans. */
+    (function () {
+      var re = /("(?:[^"\\\n]|\\.)*")|(\/\/[^\n]*)|(\b(?:abstract|as|async|await|bool|class|const|else|if|in|interface|internal|is|new|not|null|private|public|readonly|record|return|sealed|static|string|throw|typeof|using|var|void|where|with)\b)|(\b[A-Z][A-Za-z0-9_]*\b)|(\b[a-z_][A-Za-z0-9_]*(?=\s*\())/g;
+      function esc(t) {
+        return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      }
+      function paint(line) {
+        var out = '', last = 0, m;
+        re.lastIndex = 0;
+        while ((m = re.exec(line))) {
+          out += esc(line.slice(last, m.index));
+          var cls = m[1] ? 'str' : m[2] ? 'c' : m[3] ? 'kw' : m[4] ? 'ty' : 'fn';
+          out += '<span class="' + cls + '">' + esc(m[0]) + '</span>';
+          last = m.index + m[0].length;
+        }
+        return out + esc(line.slice(last));
+      }
+      var pres = document.querySelectorAll('pre.code');
+      for (var i = 0; i < pres.length; i++) {
+        var pre = pres[i];
+        var map = {};
+        (pre.getAttribute('data-hl') || '').split(',').forEach(function (p) {
+          var kv = p.split(':');
+          if (kv[0]) map[kv[0].trim()] = kv[1].trim();
+        });
+        var lines = pre.textContent.replace(/^\n+/, '').replace(/\s+$/, '').split('\n');
+        var html = '';
+        for (var j = 0; j < lines.length; j++) {
+          var c = map[j + 1];
+          html += '<span class="ln' + (c ? ' ' + c : '') + '">' + (lines[j] ? paint(lines[j]) : ' ') + '</span>';
+        }
+        pre.innerHTML = html;
+      }
+    })();
+  </script>
+
+  <!-- Framework chrome — DO NOT EDIT below this line. -->
+  <nav class="deck-counter" role="navigation" aria-label="Deck navigation">
+    <button type="button" id="deck-prev" aria-label="Previous slide">‹</button>
+    <span class="deck-count"><span id="deck-cur">01</span> <span class="total">/ <span id="deck-total">01</span></span></span>
+    <button type="button" id="deck-next" aria-label="Next slide">›</button>
+  </nav>
+  <div class="deck-hint">← / → · space · R reset</div>
+
+  <script>
+    (function () {
+      var stage = document.getElementById('deck-stage');
+      var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+      var prev = document.getElementById('deck-prev');
+      var next = document.getElementById('deck-next');
+      var cur = document.getElementById('deck-cur');
+      var total = document.getElementById('deck-total');
+      var STORE = 'deck:idx:' + (location.pathname || '/');
+      var idx = 0;
+
+      // ---- scale-to-fit ---------------------------------------------------
+      // The stage is 1920×1080 and sits at .deck-shell's (0, 0) in normal
+      // block flow — the shell is intentionally NOT a grid/flex container,
+      // so the stage's natural top-left is (0, 0). We scale via transform
+      // with transform-origin:top-left, then translate by the remainder to
+      // center the scaled box in the viewport. This survives nested
+      // transforms (e.g. when the OD viewer wraps the iframe in its own
+      // scale wrapper at zoom != 100%).
+      function fit() {
+        var sw = window.innerWidth;
+        var sh = window.innerHeight;
+        var pad = 32;
+        var s = Math.min((sw - pad) / 1920, (sh - pad) / 1080);
+        if (!isFinite(s) || s <= 0) s = 1;
+        var tx = (sw - 1920 * s) / 2;
+        var ty = (sh - 1080 * s) / 2;
+        stage.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + s + ')';
+      }
+
+      // ---- navigation -----------------------------------------------------
+      function pad2(n) { return (n < 10 ? '0' : '') + n; }
+      function paint() {
+        slides.forEach(function (el, i) { el.classList.toggle('active', i === idx); });
+        if (cur) cur.textContent = pad2(idx + 1);
+        if (total) total.textContent = pad2(slides.length);
+        if (prev) prev.toggleAttribute('disabled', idx <= 0);
+        if (next) next.toggleAttribute('disabled', idx >= slides.length - 1);
+        postDeckState();
+      }
+      function go(i) {
+        idx = Math.max(0, Math.min(slides.length - 1, i));
+        paint();
+        try { localStorage.setItem(STORE, String(idx)); } catch (_) {}
+      }
+      var OD_DECK_PROTOCOL_VERSION = 1;
+      function postDeckState() {
+        try {
+          window.parent.postMessage({
+            type: 'od:slide-state',
+            protocolVersion: OD_DECK_PROTOCOL_VERSION,
+            active: idx,
+            count: slides.length
+          }, '*');
+        } catch (_) {}
+      }
+      function announceDeckProtocol() {
+        try {
+          window.parent.postMessage({
+            type: 'od:deck-ready',
+            protocolVersion: OD_DECK_PROTOCOL_VERSION,
+            capabilities: ["absolute-navigation","state-events"]
+          }, '*');
+        } catch (_) {}
+      }
+      window.addEventListener('message', function (event) {
+        var data = event && event.data;
+        if (!data || data.type !== 'od:slide') return;
+        if (data.protocolVersion != null && data.protocolVersion !== OD_DECK_PROTOCOL_VERSION) return;
+        var target = idx;
+        if (data.action === 'go') {
+          if (typeof data.index !== 'number' || !isFinite(data.index)) return;
+          target = Math.floor(data.index);
+        } else if (data.action === 'next') target = idx + 1;
+        else if (data.action === 'prev') target = idx - 1;
+        else if (data.action === 'first') target = 0;
+        else if (data.action === 'last') target = slides.length - 1;
+        else return;
+        go(target);
+      });
+      function onKey(e) {
+        if (e.__odDeckKeyHandled) return;
+        var t = e.target;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.__odDeckKeyHandled = true; e.preventDefault(); go(idx + 1); }
+        else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.__odDeckKeyHandled = true; e.preventDefault(); go(idx - 1); }
+        else if (e.key === 'Home' || String(e.key).toLowerCase() === 'r') { e.__odDeckKeyHandled = true; e.preventDefault(); go(0); }
+        else if (e.key === 'End') { e.__odDeckKeyHandled = true; e.preventDefault(); go(slides.length - 1); }
+      }
+      // Capture phase + listen on both targets — inside the OD iframe,
+      // focus may be on window OR document; a single non-capture listener
+      // silently misses presses.
+      window.addEventListener('keydown', onKey, true);
+      document.addEventListener('keydown', onKey, true);
+      if (prev) prev.addEventListener('click', function () { go(idx - 1); });
+      if (next) next.addEventListener('click', function () { go(idx + 1); });
+      document.addEventListener('click', function (e) {
+        if (e.defaultPrevented) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        var t = e.target;
+        while (t && t !== document.body && t !== document.documentElement) {
+          var tag = String(t.tagName || '').toUpperCase();
+          if (
+            tag === 'A' ||
+            tag === 'BUTTON' ||
+            tag === 'INPUT' ||
+            tag === 'TEXTAREA' ||
+            tag === 'SELECT' ||
+            t.isContentEditable ||
+            t.getAttribute('role') === 'button' ||
+            t.getAttribute('role') === 'link'
+          ) return;
+          t = t.parentElement;
+        }
+        focusDeck();
+        if (e.clientX < window.innerWidth / 2) go(idx - 1);
+        else go(idx + 1);
+      }, true);
+
+      // Auto-focus body so arrow keys work without an initial click.
+      document.body.setAttribute('tabindex', '-1');
+      document.body.style.outline = 'none';
+      function focusDeck() { try { window.focus(); document.body.focus({ preventScroll: true }); } catch (_) {} }
+      document.addEventListener('mousedown', focusDeck);
+      window.addEventListener('load', focusDeck);
+
+      // Restore last position.
+      try {
+        var saved = parseInt(localStorage.getItem(STORE) || '0', 10);
+        if (!isNaN(saved) && saved >= 0 && saved < slides.length) idx = saved;
+      } catch (_) {}
+
+      window.addEventListener('resize', fit);
+      announceDeckProtocol();
+      fit();
+      paint();
+      focusDeck();
+    })();
+  </script>
+
+
+</body></html>
